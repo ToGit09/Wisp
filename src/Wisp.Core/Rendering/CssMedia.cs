@@ -58,7 +58,7 @@ public static partial class CssMedia
             if (css[i] == '{') depth++;
             else if (css[i] == '}' && --depth == 0) return i;
         }
-        return css.Length - 1; // unbalanced: the rest belongs to the block
+        return css.Length; // unbalanced: the rest belongs to the block
     }
 
     /// <summary>A media query list matches when any of its queries does.</summary>
@@ -97,6 +97,8 @@ public static partial class CssMedia
             "min-resolution" => Resolution(value) is { } min && 1 >= min,
             "max-resolution" => Resolution(value) is { } max && 1 <= max,
             "prefers-color-scheme" => value == "light",
+            "hover" or "any-hover" => value == "hover",
+            "pointer" or "any-pointer" => value == "fine",
             "orientation" => value == "landscape",
             _ => false,
         };

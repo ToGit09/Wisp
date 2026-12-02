@@ -52,6 +52,7 @@ public sealed partial class LinkCollector
         return string.Join('.', labels[^take..]);
     }
 
-    [GeneratedRegex(@"(?:https?://)?(?:www\.)?(?<host>(?:[a-z0-9-]+\.)+[a-z]{2,})(?:[/\s:]|$)", RegexOptions.IgnoreCase)]
+    // A domain followed by sentence punctuation ("... auf www.meine-bank.de.") must still be found.
+    [GeneratedRegex(@"(?:https?://)?(?:www\.)?(?<host>(?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w-])", RegexOptions.IgnoreCase)]
     private static partial Regex DomainInText();
 }
