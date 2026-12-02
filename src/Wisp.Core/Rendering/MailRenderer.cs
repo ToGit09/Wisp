@@ -288,7 +288,7 @@ public static partial class MailRenderer
         public void Append(string text, bool bold, bool italic, int link)
         {
             if (text.Length == 0) return;
-            if (_spans.Count == 0) text = text.TrimStart();
+            if (_spans.Count == 0 || _spans[^1].Text.EndsWith('\n')) text = text.TrimStart();
             if (text.Length == 0) return;
             if (_spans.Count > 0 && _spans[^1] is var last && last.Bold == bold && last.Italic == italic && last.LinkIndex == link)
                 _spans[^1] = last with { Text = last.Text + text };
