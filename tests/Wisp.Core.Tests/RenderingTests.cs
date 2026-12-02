@@ -72,6 +72,9 @@ public class RenderingTests
     [InlineData("(prefers-color-scheme: dark)", false)]
     [InlineData("print, (min-width: 600px)", true)]
     [InlineData("not print", true)]
+    [InlineData("(hover: hover)", true)]
+    [InlineData("(pointer: fine)", true)]
+    [InlineData("(pointer: coarse)", false)]
     public void Media_queries_are_evaluated_for_a_desktop_reader(string query, bool matches)
     {
         Assert.Equal(matches, CssMedia.Matches(query, CssMedia.DesktopWidth));
@@ -141,9 +144,24 @@ public class RenderingTests
     [InlineData("paypal.com", "https://www.paypal.com/signin", false)]
     [InlineData("Jetzt ansehen", "https://shop.example/angebot", false)]
     [InlineData("bbc.co.uk", "https://www.bbc.co.uk/news", false)]
+    [InlineData("Sicher bezahlen auf www.meine-bank.de.", "https://meine-bank.de.evil.example/login", true)]
+    [InlineData("Konto freigeben (stadtwerke.example)", "https://kundenkonto.evil.example/login", true)]
     public void Phishing_links_are_flagged(string text, string url, bool suspicious)
     {
         Assert.Equal(suspicious, LinkCollector.IsSuspicious(text, new Uri(url)));
+    }
+
+    [Fact]
+    public void Text_after_a_line_break_does_not_start_with_a_space()
+    {
+        var raw = Encoding.UTF8.GetBytes(
+            "From: a@example.org\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" +
+            "<p>Hallo<br> Welt</p>");
+
+        var mail = MailRenderer.Render(raw, new RenderOptions(false, false));
+
+        var block = Assert.Single(mail.Blocks);
+        Assert.Equal("Hallo\nWelt", Assert.Single(block.Spans).Text);
     }
 
     [Fact]
