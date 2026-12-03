@@ -85,7 +85,7 @@ public static partial class CssMedia
     static bool Feature(string feature, double width)
     {
         var colon = feature.IndexOf(':');
-        if (colon < 0) return feature is "color" or "hover";
+        if (colon < 0) return feature is "color" or "hover" or "any-hover" or "pointer" or "any-pointer";
         var name = feature[..colon].Trim();
         var value = feature[(colon + 1)..].Trim();
         return name switch

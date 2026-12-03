@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.0.5 – Fehlerbehebungen
+
+- Externe Bilder: Eine Weiterleitung oder ein Name, der ins lokale Netz zeigt (z. B. zum Router), wird nicht mehr aufgerufen – jede Weiterleitung und die tatsächlich verbundene Adresse werden geprüft
+- Phishing-Warnung: Eine Domain im Linktext wird auch erkannt, wenn ein Satzzeichen folgt („… auf www.meine-bank.de.“, „(stadtwerke.example)“)
+- HTML-Mails: Regeln für Maus und Zeiger (`hover`, `pointer`) werden wie am Desktop angewendet; bei einer nicht geschlossenen `@media`-Regel ging das letzte Zeichen verloren
+- Textansicht: kein Leerzeichen mehr am Anfang einer Zeile nach einem Zeilenumbruch; Code behält seine Einrückung
+
 ## 1.0.4 – Mails schließen, Text kopieren, Fehlerbehebungen
 
 Fehlerbehebungen und Verbesserungen aus Wisp 2, für alle, die bei Wisp 1 bleiben.

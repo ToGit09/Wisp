@@ -207,7 +207,7 @@ public static partial class MailRenderer
                 case HtmlNodeType.Text:
                     var text = HtmlEntity.DeEntitize(child.InnerText);
                     if (!pre) text = Whitespace().Replace(text, " ");
-                    b.Append(text, bold, italic, link);
+                    b.Append(text, bold, italic, link, pre);
                     continue;
                 case HtmlNodeType.Element:
                     break;
@@ -285,10 +285,11 @@ public static partial class MailRenderer
         public List<ContentBlock> Blocks { get; } = [];
         List<TextSpan> _spans = [];
 
-        public void Append(string text, bool bold, bool italic, int link)
+        public void Append(string text, bool bold, bool italic, int link, bool pre = false)
         {
             if (text.Length == 0) return;
-            if (_spans.Count == 0 || _spans[^1].Text.EndsWith('\n')) text = text.TrimStart();
+            // A block or line starts without the space HTML leaves after <br>; preformatted text keeps its indentation.
+            if (_spans.Count == 0 || !pre && _spans[^1].Text.EndsWith('\n')) text = text.TrimStart();
             if (text.Length == 0) return;
             if (_spans.Count > 0 && _spans[^1] is var last && last.Bold == bold && last.Italic == italic && last.LinkIndex == link)
                 _spans[^1] = last with { Text = last.Text + text };
