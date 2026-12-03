@@ -1,5 +1,12 @@
 # Änderungen
 
+## 2.0.1 – Fehlerbehebungen
+
+- Externe Bilder: Eine Weiterleitung oder ein Name, der ins lokale Netz zeigt (z. B. zum Router), wird nicht mehr aufgerufen – jede Weiterleitung und die tatsächlich verbundene Adresse werden geprüft
+- Phishing-Warnung: Eine Domain im Linktext wird auch erkannt, wenn ein Satzzeichen folgt („… auf www.meine-bank.de.“, „(stadtwerke.example)“)
+- HTML-Mails: Regeln für Maus und Zeiger (`hover`, `pointer`) werden wie am Desktop angewendet; bei einer nicht geschlossenen `@media`-Regel ging das letzte Zeichen verloren
+- Textansicht: kein Leerzeichen mehr am Anfang einer Zeile nach einem Zeilenumbruch; Code behält seine Einrückung
+
 ## 2.0.0 – Wisp 2
 
 Zwei Editionen: **LightEdition** und **AIEdition**. Beim ersten Start wählen Sie eine aus, wechseln lässt sie sich jederzeit unter *Einstellungen → Sortierung & KI*. Jede Edition bekommt nur ihre eigenen Updates. Wisp 1 wird nicht automatisch auf Wisp 2 aktualisiert (siehe [docs/EDITIONEN.md](docs/EDITIONEN.md)).

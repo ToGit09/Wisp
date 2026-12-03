@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 
 namespace Wisp.Core.Rendering;
 
@@ -22,11 +23,42 @@ public static class RemoteImageLoader
             AllowAutoRedirect = false, // redirects are followed by hand: every hop is checked again
             AutomaticDecompression = DecompressionMethods.All,
             ConnectTimeout = TimeSpan.FromSeconds(8),
+            ConnectCallback = ConnectAsync,
         };
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Mozilla", "5.0"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("image/*"));
         return client;
+    }
+
+    /// <summary>
+    /// Checks the address that is actually connected to. The name check before each request alone is not enough:
+    /// a host can answer the first DNS query with a public and the next one with a local address ("DNS rebinding").
+    /// The system proxy (often a local one) is connected to as it is; it resolves the image host itself.
+    /// </summary>
+    static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
+    {
+        var endpoint = context.DnsEndPoint;
+        var target = context.InitialRequestMessage.RequestUri;
+        var isProxy = target is not null && !HttpClient.DefaultProxy.IsBypassed(target)
+            && HttpClient.DefaultProxy.GetProxy(target) is { } proxy
+            && string.Equals(proxy.Host, endpoint.Host, StringComparison.OrdinalIgnoreCase) && proxy.Port == endpoint.Port;
+
+        var addresses = await Dns.GetHostAddressesAsync(endpoint.Host, ct);
+        if (addresses.Length == 0 || !isProxy && addresses.Any(IsPrivateAddress))
+            throw new HttpRequestException($"Blocked connection to {endpoint.Host}: local network");
+
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(addresses, endpoint.Port, ct);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     public static async Task<byte[]?> LoadAsync(string url, CancellationToken ct)
@@ -62,7 +94,8 @@ public static class RemoteImageLoader
                 return buffer.ToArray();
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        // OperationCanceledException covers the time limit as well as a mail that was closed meanwhile.
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or UriFormatException)
         {
             return null;
         }

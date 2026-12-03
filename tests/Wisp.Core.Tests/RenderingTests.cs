@@ -151,6 +151,8 @@ public class RenderingTests
     [InlineData("(hover: hover)", true)]
     [InlineData("(pointer: fine)", true)]
     [InlineData("(pointer: coarse)", false)]
+    [InlineData("(hover: none)", false)]
+    [InlineData("(any-pointer)", true)]
     public void Media_queries_are_evaluated_for_a_desktop_reader(string query, bool matches)
     {
         Assert.Equal(matches, CssMedia.Matches(query, CssMedia.DesktopWidth));
@@ -237,7 +239,26 @@ public class RenderingTests
         var mail = MailRenderer.Render(raw, new RenderOptions(false, false));
 
         var block = Assert.Single(mail.Blocks);
-        Assert.Equal("Hallo\nWelt", Assert.Single(block.Spans).Text);
+        Assert.Equal("Hallo\nWelt", string.Concat(block.Spans.Select(s => s.Text)));
+    }
+
+    [Fact]
+    public void Preformatted_text_keeps_its_indentation_after_a_line_break()
+    {
+        var raw = Encoding.UTF8.GetBytes(
+            "From: a@example.org\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" +
+            "<pre><span>if (x)</span>\n<span>    return;</span></pre>");
+
+        var mail = MailRenderer.Render(raw, new RenderOptions(false, false));
+
+        var block = Assert.Single(mail.Blocks);
+        Assert.Equal("if (x)\n    return;", string.Concat(block.Spans.Select(s => s.Text)).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void Unclosed_media_block_keeps_its_last_character()
+    {
+        Assert.Equal(" p { color: red }", CssMedia.Resolve("@media screen { p { color: red }"));
     }
 
     [Fact]
