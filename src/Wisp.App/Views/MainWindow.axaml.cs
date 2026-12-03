@@ -2,15 +2,14 @@ using System.ComponentModel;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using TheArtOfDev.HtmlRenderer.Avalonia;
+using CommunityToolkit.Mvvm.Input;
 using Wisp.App.ViewModels;
 using Wisp.Core;
 using Wisp.Core.Mail;
@@ -45,11 +44,7 @@ public partial class MainWindow : Window, IDialogs
 
         MessageList.SelectionChanged += (_, _) =>
             _vm.SetSelection(MessageList.SelectedItems?.OfType<MessageItem>().Select(m => m.Id).ToList() ?? []);
-        MessageList.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Delete) _vm.DeleteCommand.Execute(null);
-            if (e.Key == Key.Escape && _vm.IsSelectionMode) _vm.IsSelectionMode = false;
-        };
+        _vm.ClearListSelectionRequested += () => MessageList.SelectedItems?.Clear();
         // Double-click on a mail starts the selection mode (not on the quick-action buttons in the row).
         MessageList.DoubleTapped += (_, e) =>
         {
@@ -59,10 +54,23 @@ public partial class MainWindow : Window, IDialogs
         };
 
         MessageList.ContextRequested += OnMessageContextRequested;
+        ReaderBody.ContextRequested += OnBodyContextRequested;
+        // After deleting (archiving, moving …) the next mail is selected and opened. The keyboard stays in the
+        // list, so Entf right away deletes that one too.
+        _vm.SelectRequested += item =>
+        {
+            MessageList.SelectedItem = item;
+            MessageList.ScrollIntoView(item);
+            Dispatcher.UIThread.Post(() => MessageList.ContainerFromItem(item)?.Focus(), DispatcherPriority.Loaded);
+        };
 
         // Two lists (pinned inbox + folders) act as one selection.
         PinnedList.SelectionChanged += (_, _) => OnSidebarListSelected(PinnedList, FolderList);
         FolderList.SelectionChanged += (_, _) => OnSidebarListSelected(FolderList, PinnedList);
+        SetUpKeyboard(); // MainWindow.Keys.cs
+        SetUpMotion(); // MainWindow.Motion.cs
+        _vm.QuickReplySent += () => Dispatcher.UIThread.Post(FocusMessageList, DispatcherPriority.Loaded);
+        _vm.ShortcutsRequested += () => _ = new ShortcutsWindow().ShowDialog(this);
         ShowSidebarSelection();
         ApplySidebarMode();
         // Choosing an account (or "Konto hinzufügen") closes the account list. Only afterwards: Click comes before
@@ -91,6 +99,11 @@ public partial class MainWindow : Window, IDialogs
         switch (e.PropertyName)
         {
             case nameof(MainViewModel.CurrentMail): RenderBody(_vm.CurrentMail); break;
+            case nameof(MainViewModel.CurrentMessageId): OnCurrentMessageChanged(); break;
+            case nameof(MainViewModel.Notice) or nameof(MainViewModel.NoticeActionLabel): UpdateToast(); break;
+            case nameof(MainViewModel.IsPaletteOpen): UpdatePalette(); break;
+            case nameof(MainViewModel.IsSendMenuOpen) or nameof(MainViewModel.IsSendLaterOpen): UpdateSendMenu(); break;
+            case nameof(MainViewModel.ShowSummary) when _vm.ShowSummary: _ = Wisp.App.Theme.Motion.In(SummaryCard, dy: 4, ms: 200); break;
             case nameof(MainViewModel.SelectedSidebarItem): ShowSidebarSelection(); break;
             case nameof(MainViewModel.SidebarAlwaysOpen): ApplySidebarMode(); break;
             case nameof(MainViewModel.IsSelectionMode): ApplySelectionMode(); break;
@@ -117,28 +130,31 @@ public partial class MainWindow : Window, IDialogs
         if (MessageList.SelectedItems?.Contains(clicked) != true) MessageList.SelectedItem = clicked;
 
         var single = MessageList.SelectedItems?.Count == 1;
-        var menu = new ContextMenu
+        // Grouped by what one does with a mail: answer – mark – put away. Hidden instead of greyed out where an
+        // entry makes no sense here; the letters on the right are the real shortcuts of the list.
+        var items = new List<Control>
         {
-            ItemsSource = new Control[]
-            {
-                MenuEntry("Antworten", "IconReply", _vm.ReplyCommand, gesture: "Ctrl+R", enabled: single),
-                MenuEntry("Allen antworten", "IconReplyAll", _vm.ReplyAllCommand, gesture: "Ctrl+Shift+R", enabled: single),
-                MenuEntry("Weiterleiten", "IconForward", _vm.ForwardCommand, gesture: "Ctrl+L", enabled: single),
-                new Separator(),
-                MenuEntry(clicked.IsUnread ? "Als gelesen markieren" : "Als ungelesen markieren", "IconMail", _vm.ToggleReadCommand, gesture: "Ctrl+U"),
-                MenuEntry(clicked.IsFlagged ? "Markierung entfernen" : "Markieren", "IconStar", _vm.ToggleFlagCommand),
-                new Separator(),
-                MoveMenu(),
-                _vm.QuickJunk
-                    ? MenuEntry("Kein Spam", "IconInbox", _vm.NotSpamCommand)
-                    : MenuEntry("Als Spam markieren", "IconJunk", _vm.MarkSpamCommand, enabled: _vm.CanMarkSpam),
-                MenuEntry("Archivieren", "IconArchive", _vm.ArchiveCommand, enabled: _vm.CanArchive),
-                MenuEntry("Löschen", "IconTrash", _vm.DeleteCommand, gesture: "Delete"),
-                new Separator { IsVisible = _vm.ShowSortMenu },
-                SortMenu(enabled: single),
-            },
+            MenuEntry("Antworten", "IconReply", _vm.ReplyCommand, keys: "R", enabled: single),
+            MenuEntry("Allen antworten", "IconReplyAll", _vm.ReplyAllCommand, keys: "⇧ R", enabled: single),
+            MenuEntry("Weiterleiten", "IconForward", _vm.ForwardCommand, keys: "W", enabled: single),
+            new Separator(),
+            MenuEntry(clicked.IsUnread ? "Als gelesen markieren" : "Als ungelesen markieren", "IconMail", _vm.ToggleReadCommand, keys: "U"),
+            MenuEntry(clicked.IsFlagged ? "Markierung entfernen" : "Markieren", "IconStar", _vm.ToggleFlagCommand, keys: "S"),
         };
-        menu.Open(MessageList);
+        if (_vm.CanSummarize && single) items.Add(MenuEntry("Zusammenfassen", "IconSpark", _vm.SummarizeCommand, keys: "Z"));
+        items.Add(new Separator());
+        items.Add(MoveMenu());
+        if (_vm.CanArchive) items.Add(MenuEntry("Archivieren", "IconArchive", _vm.ArchiveCommand, keys: "A"));
+        if (_vm.QuickJunk) items.Add(MenuEntry("Kein Spam", "IconInbox", _vm.NotSpamCommand, keys: "J"));
+        else if (_vm.CanMarkSpam) items.Add(MenuEntry("Als Spam markieren", "IconJunk", _vm.MarkSpamCommand, keys: "J"));
+        items.Add(MenuEntry(single ? "Exportieren …" : "Alle exportieren …", "IconExport", _vm.ExportCommand, keys: "Strg S"));
+        items.Add(MenuEntry("Löschen", "IconTrash", _vm.DeleteCommand, keys: "Entf", danger: true));
+        if (_vm.ShowSortMenu)
+        {
+            items.Add(new Separator());
+            items.Add(SortMenu(enabled: single));
+        }
+        new ContextMenu { ItemsSource = items }.Open(MessageList);
     }
 
     /// <summary>Wisp 2: "Absender immer einordnen als …" – a rule for every mail of this sender.</summary>
@@ -158,7 +174,8 @@ public partial class MainWindow : Window, IDialogs
             IsEnabled = enabled,
             ItemsSource = new[]
             {
-                Entry("Wichtig", Core.Smart.MailCategory.Important),
+                Entry("Persönlich", Core.Smart.MailCategory.Personal),
+                Entry("Rechnungen", Core.Smart.MailCategory.Invoice),
                 Entry("Werbung", Core.Smart.MailCategory.Promotion),
                 Entry("Spamverdacht", Core.Smart.MailCategory.SuspectedSpam),
                 Entry("Keine Regel (automatisch)", null),
@@ -182,14 +199,21 @@ public partial class MainWindow : Window, IDialogs
         return item;
     }
 
-    MenuItem MenuEntry(string header, string icon, System.Windows.Input.ICommand command, string? gesture = null, bool enabled = true) => new()
+    /// <param name="keys">Shortcut shown on the right, in German ("Entf", "⇧ R").</param>
+    /// <param name="danger">Deleting: the row lights up red instead of in the accent colour.</param>
+    MenuItem MenuEntry(string header, string icon, System.Windows.Input.ICommand command, string? keys = null, bool enabled = true, bool danger = false)
     {
-        Header = header,
-        Icon = MenuIcon(icon),
-        Command = command,
-        InputGesture = gesture is null ? null : KeyGesture.Parse(gesture),
-        IsEnabled = enabled,
-    };
+        object content = header;
+        if (keys is not null)
+        {
+            var hint = new TextBlock { Text = keys, Classes = { "menukey" }, Margin = new Thickness(24, 0, 0, 0) };
+            DockPanel.SetDock(hint, Dock.Right);
+            content = new DockPanel { Children = { hint, new TextBlock { Text = header } } };
+        }
+        var item = new MenuItem { Header = content, Icon = MenuIcon(icon), Command = command, IsEnabled = enabled };
+        if (danger) item.Classes.Add("danger");
+        return item;
+    }
 
     Theme.WispIcon MenuIcon(string key) => new() { Data = this.FindResource(key) as Geometry };
 
@@ -250,177 +274,82 @@ public partial class MainWindow : Window, IDialogs
         if (mail is null)
         {
             ReaderBody.Content = null;
-            DateText.Text = "";
             return;
         }
-        var date = mail.Date.ToLocalTime();
-        DateText.Text = date.ToString("ddd, dd.MM.yyyy, HH:mm", German);
-        ToolTip.SetTip(DateText, date.ToString("dddd, d. MMMM yyyy, HH:mm", German));
         ReaderBody.Content = mail.Html is not null ? HtmlView(mail) : TextView(mail);
+        var newMail = _vm.CurrentMessageId != _renderedId;
+        _renderedId = _vm.CurrentMessageId;
+        RevealBody(newMail);
     }
 
     Control TextView(RenderedMail mail)
     {
-        var panel = new StackPanel { Spacing = 10, Margin = new Thickness(24, 16, 24, 24), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
-        var accent = this.Brush("WispAccent");
-        var muted = this.Brush("WispMuted");
-
-        foreach (var block in mail.Blocks)
-        {
-            if (block.Kind == BlockKind.Separator)
-            {
-                panel.Children.Add(new Border { Height = 1, Background = this.Brush("WispBorder"), Margin = new Thickness(0, 6) });
-                continue;
-            }
-            var text = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap };
-            switch (block.Kind)
-            {
-                case BlockKind.Heading:
-                    text.FontWeight = FontWeight.SemiBold;
-                    text.FontSize = (double)(this.FindResource("WispFontSize") ?? 14.0) + 3;
-                    break;
-                case BlockKind.Quote:
-                    text.Foreground = muted;
-                    break;
-                case BlockKind.Preformatted:
-                    text.FontFamily = new FontFamily("Cascadia Mono, Consolas, DejaVu Sans Mono, monospace");
-                    break;
-            }
-            if (block.Kind == BlockKind.ListItem) text.Inlines!.Add(new Run("•  "));
-            foreach (var span in block.Spans)
-            {
-                var run = new Run(span.Text)
-                {
-                    FontWeight = span.Bold ? FontWeight.SemiBold : FontWeight.Normal,
-                    FontStyle = span.Italic ? FontStyle.Italic : FontStyle.Normal,
-                };
-                text.Inlines!.Add(run);
-                if (span.LinkIndex >= 0)
-                {
-                    run.Foreground = accent;
-                    run.TextDecorations = TextDecorations.Underline;
-                    var link = mail.Links[span.LinkIndex];
-                    if (link.Url != span.Text && link.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                        text.Inlines.Add(new Run($" [{link.Index + 1}]") { Foreground = muted, FontSize = 11 });
-                }
-            }
-
-            Control element = text;
-            if (block.Kind == BlockKind.Quote)
-            {
-                element = new Border
-                {
-                    BorderBrush = this.Brush("WispBorder"),
-                    BorderThickness = new Thickness(3, 0, 0, 0),
-                    Padding = new Thickness(12, 0, 0, 0),
-                    Child = text,
-                };
-            }
-            panel.Children.Add(element);
-        }
-
-        if (mail.Blocks.Count == 0)
-            panel.Children.Add(new TextBlock { Text = "(Diese Mail hat keinen Textinhalt.)", Foreground = muted });
-
-        var links = mail.Links.Where(l => l.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (links.Count > 0 && _mail.Settings.Reading.ShowLinkList)
-        {
-            panel.Children.Add(new TextBlock { Text = "Links in dieser Mail", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 16, 0, 0) });
-            foreach (var link in links)
-            {
-                var row = new StackPanel { Spacing = 2 };
-                var button = new Button
-                {
-                    Classes = { "link" },
-                    Content = new TextBlock { Text = $"[{link.Index + 1}]  {link.Url}", TextWrapping = TextWrapping.Wrap },
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                };
-                button.Click += async (_, _) => await OpenLinkAsync(link.Url, link.Suspicious);
-                row.Children.Add(button);
-                if (link.Suspicious && _mail.Settings.Reading.WarnSuspiciousLinks)
-                {
-                    row.Children.Add(new TextBlock
-                    {
-                        Text = $"⚠ Vorsicht: Der Linktext zeigt eine andere Adresse als das tatsächliche Ziel ({link.Host}).",
-                        Foreground = this.Brush("WispDanger"),
-                        TextWrapping = TextWrapping.Wrap,
-                        FontSize = 12,
-                    });
-                }
-                panel.Children.Add(row);
-            }
-        }
-
-        return new ScrollViewer { Content = panel };
+        var reading = _mail.Settings.Reading;
+        var view = new TextMailView(mail, reading.ShowLinkList, reading.WarnSuspiciousLinks, this);
+        view.LinkClicked += link => _ = OpenLinkAsync(link.Url, link.Suspicious);
+        return view;
     }
 
     Control HtmlView(RenderedMail mail)
     {
-        var view = new HtmlMailView(mail.Html!,
-            "body { font-family: Segoe UI, Ubuntu, Cantarell, sans-serif; font-size: 10.5pt; color: #1d1f24; } a { color: #3557d4; }",
-            _mail.Settings.Appearance.HtmlZoom);
+        var view = new HtmlMailView(mail, _mail.Settings.Appearance.HtmlZoom);
         view.ZoomChanged += zoom =>
         {
             _mail.Settings.Appearance.HtmlZoom = zoom;
             try { _mail.SaveSettings(); } catch (IOException) { }
         };
-        var html = view.Html;
-
-        html.ImageLoad += (_, e) =>
-        {
-            var args = e.Event;
-            var src = args.Src ?? "";
-            if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return; // decoded locally by the renderer
-            args.Handled = true;
-
-            if (src.StartsWith("cid:", StringComparison.OrdinalIgnoreCase))
-            {
-                if (mail.InlineImages.TryGetValue(src[4..].Trim('<', '>'), out var bytes) && TryBitmap(bytes) is { } inline) args.Callback(inline);
-                else args.Callback(Blank);
-                return;
-            }
-            if (!mail.RemoteImagesAllowed || !HtmlSanitizer.IsRemote(src))
-            {
-                args.Callback(Blank); // blocked: nothing is contacted, and no "broken image" icon either
-                return;
-            }
-            _ = Task.Run(async () =>
-            {
-                var data = await RemoteImageLoader.LoadAsync(src, CancellationToken.None);
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    if (data is not null && TryBitmap(data) is { } bitmap) args.Callback(bitmap);
-                    else args.Callback(Blank);
-                });
-            });
-        };
-        html.StylesheetLoad += (_, e) => e.Event.SetStyleSheet = ""; // never fetch external CSS
-        html.LinkClicked += async (_, e) =>
-        {
-            e.Event.Handled = true;
-            var url = e.Event.Link ?? "";
-            var known = mail.Links.FirstOrDefault(l => l.Url == url);
-            await OpenLinkAsync(url, known?.Suspicious ?? false);
-        };
+        view.LinkClicked += url => _ = OpenLinkAsync(url, mail.Links.FirstOrDefault(l => l.Url == url)?.Suspicious ?? false);
         return view;
     }
 
-    static Bitmap? TryBitmap(byte[] data)
+    // ───────────────────────── Selecting & copying mail text ─────────────────────────
+
+    IMailBody? Body => ReaderBody.Content as IMailBody;
+
+    /// <summary>Strg+C: the text selected in the open mail. False if nothing is selected there.</summary>
+    bool CopySelection()
     {
-        try { return new Bitmap(new MemoryStream(data)); }
-        catch { return null; } // corrupt or unsupported (e.g. SVG)
+        if (Body?.SelectedText is not { Length: > 0 } text) return false;
+        _ = CopyTextAsync(text);
+        return true;
     }
 
-    /// <summary>A fresh transparent 1×1 image; the renderer may dispose what it is given.</summary>
-    static Bitmap Blank
+    async Task CopyTextAsync(string text, string? notice = null)
     {
-        get
+        try
         {
-            var bitmap = new WriteableBitmap(new PixelSize(1, 1), new Vector(96, 96), Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul);
-            using (var frame = bitmap.Lock())
-                System.Runtime.InteropServices.Marshal.WriteInt32(frame.Address, 0);
-            return bitmap;
+            if (Clipboard is null) return;
+            await Clipboard.SetTextAsync(text);
+            if (notice is not null) _vm.ShowNotice(notice);
         }
+        catch (Exception)
+        {
+            _vm.ShowNotice("Die Zwischenablage ist gerade von einem anderen Programm belegt. Bitte noch einmal versuchen.");
+        }
+    }
+
+    /// <summary>Right-click in the open mail: copy the selection, select everything, copy the address of a link.</summary>
+    void OnBodyContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (Body is not { } body || !_vm.ShowContextMenu) return;
+        e.Handled = true;
+        var selected = body.SelectedText;
+        var items = new List<Control>
+        {
+            MenuEntry("Kopieren", "IconCopy", new RelayCommand(() => _ = CopyTextAsync(selected)), keys: "Strg C", enabled: selected.Length > 0),
+            MenuEntry("Alles markieren", "IconSelectAll", new RelayCommand(body.SelectAll), keys: "Strg A"),
+        };
+        if (e.TryGetPosition((Control)body, out var point) && body.LinkAt(point) is { } link)
+        {
+            var isMail = link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase);
+            var address = isMail ? Uri.UnescapeDataString(link[7..].Split('?')[0]) : link;
+            items.Add(new Separator());
+            if (!isMail) items.Add(MenuEntry("Link öffnen", "IconExternal", new RelayCommand(() => _ = _vm.OpenLinkUrl(link, _vm.CurrentMail?.Links.FirstOrDefault(l => l.Url == link)?.Suspicious ?? false))));
+            items.Add(MenuEntry(isMail ? "E-Mail-Adresse kopieren" : "Link-Adresse kopieren", "IconLink", new RelayCommand(() => _ = CopyTextAsync(address))));
+        }
+        items.Add(new Separator());
+        items.Add(MenuEntry("Mail exportieren …", "IconExport", _vm.ExportCommand, keys: "Strg S"));
+        new ContextMenu { ItemsSource = items }.Open(ReaderBody);
     }
 
     /// <summary>
@@ -439,24 +368,10 @@ public partial class MainWindow : Window, IDialogs
     public Task<bool> ConfirmAsync(string title, string message, string confirm, bool danger = false) =>
         ConfirmDialog.ShowAsync(this, title, message, confirm, danger);
 
-    public void OpenCompose(Draft draft) => OpenCompose(draft, restored: false);
-
-    void OpenCompose(Draft draft, bool restored)
+    public void OpenCompose(Draft draft, bool restored = false, string? typed = null)
     {
-        var vm = new ComposeViewModel(_mail, draft, restored);
-        vm.Sent += (result, sent) =>
-        {
-            if (result.OutboxId is not long id || result.UndoWindow <= TimeSpan.Zero)
-            {
-                _vm.ShowNotice("Die Mail wird gesendet.");
-                return;
-            }
-            _vm.ShowNotice($"Die Mail wird in {result.UndoWindow.TotalSeconds:0} Sekunden gesendet.", "Rückgängig", () =>
-            {
-                if (_mail.TryUndoSend(id, sent)) OpenCompose(sent, restored: true);
-                else _vm.ShowNotice("Zu spät – die Mail ist bereits unterwegs.");
-            }, result.UndoWindow);
-        };
+        var vm = new ComposeViewModel(_mail, draft, restored, typed);
+        vm.Sent += _vm.NotifySent;
         new ComposeWindow(vm).Show(this);
     }
 
@@ -476,6 +391,30 @@ public partial class MainWindow : Window, IDialogs
             SuggestedFileName = suggestedName,
         });
         return file is null ? null : await file.OpenWriteAsync();
+    }
+
+    public async Task<(Stream Stream, string Name)?> SaveExportAsync(string suggestedName)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Mail exportieren",
+            SuggestedFileName = Path.GetFileNameWithoutExtension(suggestedName),
+            DefaultExtension = "eml",
+            ShowOverwritePrompt = true,
+            FileTypeChoices =
+            [
+                new FilePickerFileType("E-Mail im Original (.eml)") { Patterns = ["*.eml"], MimeTypes = ["message/rfc822"] },
+                new FilePickerFileType("Webseite zum Ansehen und Drucken (.html)") { Patterns = ["*.html"], MimeTypes = ["text/html"] },
+                new FilePickerFileType("Nur Text (.txt)") { Patterns = ["*.txt"], MimeTypes = ["text/plain"] },
+            ],
+        });
+        return file is null ? null : (await file.OpenWriteAsync(), file.Name);
+    }
+
+    public async Task<string?> PickFolderAsync(string title)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
+        return folders.Count == 0 ? null : folders[0].TryGetLocalPath();
     }
 
     public async Task OpenLinkAsync(string url, bool suspicious)

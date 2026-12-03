@@ -58,6 +58,22 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
+    public void Envelopes_are_decrypted_once_and_stay_correct()
+    {
+        _store.StoreServerMessages(_inbox, 1, [Server(1, "Erste"), Server(2, "Zweite")]);
+
+        var first = _store.ListMessages(_inbox, 10);
+        var again = _store.ListMessages(_inbox, 10);
+
+        // Listing again reuses the decrypted envelope instead of decrypting and parsing it a second time …
+        Assert.All(first.Zip(again), pair => Assert.Same(pair.First.Envelope, pair.Second.Envelope));
+        Assert.Same(first[0].Envelope, _store.GetMessage(first[0].Id)!.Envelope);
+        // … and a message stored later is never mixed up with a cached one.
+        _store.StoreServerMessages(_inbox, 1, [Server(3, "Dritte")]);
+        Assert.Equal(["Dritte", "Erste", "Zweite"], _store.ListMessages(_inbox, 10).Select(m => m.Envelope.Subject).Order());
+    }
+
+    [Fact]
     public void Moving_offline_keeps_the_message_visible_in_the_target_and_queues_the_move()
     {
         _store.StoreServerMessages(_inbox, 1, [Server(5, "Hallo")]);
@@ -215,6 +231,17 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
+    public void A_saved_draft_waits_in_the_outbox_but_can_never_be_sent()
+    {
+        var id = _store.AddToOutbox(_account, [1], new OutboxSummary("bob@example.org", "Hallo", "1@example.org"), state: OutboxState.Draft);
+
+        Assert.Equal(OutboxState.Draft, _store.GetOutbox().Single(o => o.Id == id).State);
+        Assert.False(_store.TryBeginSending(id, 1)); // the sender only ever claims queued mail
+        Assert.False(_store.TryCancelQueued(id));
+        Assert.Equal(new byte[] { 1 }, _store.GetOutboxRaw(id));
+    }
+
+    [Fact]
     public void Tampered_ciphertext_is_rejected()
     {
         using var crypto = new Crypto(RandomNumberGenerator.GetBytes(32));
@@ -278,10 +305,10 @@ public sealed class SmartStoreTests : IDisposable
         Assert.Empty(_store.GetClassifyQueue(10));
 
         Assert.Single(_store.ListMessages(_inbox, 10, Wisp.Core.Smart.MailCategory.Promotion));
-        Assert.Empty(_store.ListMessages(_inbox, 10, Wisp.Core.Smart.MailCategory.Important));
+        Assert.Empty(_store.ListMessages(_inbox, 10, Wisp.Core.Smart.MailCategory.Personal));
         var anna = _store.ListMessages(_inbox, 10).Single(m => m.Envelope.FromAddress == "anna@example.net");
         _store.SetFlagLocally([anna.Id], MessageFlags.Flagged, true);
-        Assert.Single(_store.ListMessages(_inbox, 10, Wisp.Core.Smart.MailCategory.Important));
+        Assert.Single(_store.ListMessages(_inbox, 10, Wisp.Core.Smart.MailCategory.Personal));
         Assert.Equal(2, _store.ListMessages(_inbox, 10).Count);
     }
 

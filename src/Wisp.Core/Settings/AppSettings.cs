@@ -11,7 +11,34 @@ public enum LinkConfirmation { SuspiciousOnly, Always }
 public sealed class AppearanceSettings
 {
     public ThemeMode Theme { get; set; } = ThemeMode.System;
-    public string Accent { get; set; } = "#4F6BED";
+    /// <summary>Wisp 2: turquoise, like the app icon.</summary>
+    public const string DefaultAccent = "#0E8F8A";
+    /// <summary>The blue of Wisp 1; still offered as a preset.</summary>
+    public const string Wisp1Accent = "#4F6BED";
+    /// <summary>The violet of the Wisp 2 previews (colour scheme 2); still offered as a preset.</summary>
+    public const string PreviewAccent = "#6B4EE6";
+    /// <summary>The colour scheme of this version.</summary>
+    public const int CurrentPalette = 3;
+
+    public string Accent { get; set; } = DefaultAccent;
+    /// <summary>
+    /// Colour scheme the settings were last saved with (3 = Wisp 2 turquoise, 2 = violet previews). Older files
+    /// have none: on the first start with the new scheme, an accent still on an old default moves to the new one;
+    /// a colour the user chose stays.
+    /// </summary>
+    public int Palette { get; set; }
+
+    /// <summary>Brings settings written by Wisp 1 or a preview to the current colour scheme. True if something changed.</summary>
+    public bool Upgrade()
+    {
+        if (Palette >= CurrentPalette) return false;
+        var accent = Accent?.Trim();
+        if (string.Equals(accent, Wisp1Accent, StringComparison.OrdinalIgnoreCase)
+            || (Palette == 2 && string.Equals(accent, PreviewAccent, StringComparison.OrdinalIgnoreCase)))
+            Accent = DefaultAccent;
+        Palette = CurrentPalette;
+        return true;
+    }
     public string Font { get; set; } = "Inter";
     public double FontSize { get; set; } = 14;
     public Density Density { get; set; } = Density.Normal;
@@ -92,7 +119,7 @@ public sealed class SmartSettings
     public bool CopyCodes { get; set; } = true;
     /// <summary>The clipboard is emptied again after this many seconds (only if it still holds the code). 0 = never.</summary>
     public int ClearCodeAfterSeconds { get; set; } = 120;
-    /// <summary>Tabs "Wichtig / Werbung / Spamverdacht / Alle" above the inbox.</summary>
+    /// <summary>Tabs "Persönlich / Rechnungen / Werbung / Spamverdacht / Alle" above the inbox.</summary>
     public bool Categories { get; set; } = true;
     /// <summary>Extended spam detection (headers, sender checks, a word filter that learns from the spam folder).</summary>
     public bool SpamDetection { get; set; } = true;

@@ -55,6 +55,14 @@ public partial class ComposeWindow : Window
                 vm.SendCommand.Execute(null);
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // Esc closes an untouched window. Bubbling, so an open address suggestion list closes first;
+        // with text in it the window stays, nothing gets lost by a stray Esc.
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None || vm.IsDirty) return;
+            e.Handled = true;
+            Close();
+        };
         Closing += async (_, e) =>
         {
             if (_closingConfirmed || !vm.IsDirty || !vm.ConfirmDiscard) return;
@@ -79,10 +87,16 @@ public partial class ComposeWindow : Window
         Opened += (_, _) =>
         {
             if (vm.IsAdvanced) EnsureWideEnough();
-            if (string.IsNullOrEmpty(vm.To)) return;
+            // A new mail starts in "An"; a reply (address known) right in the text, above the quote – or after
+            // what was already typed in the quick reply.
+            if (string.IsNullOrEmpty(vm.To))
+            {
+                ToBox.Focus();
+                return;
+            }
             var box = vm.IsAdvanced ? SourceBox : BodyBox;
             box.Focus();
-            box.CaretIndex = 0; // replies: start typing above the quote
+            box.CaretIndex = vm.IsAdvanced ? 0 : Math.Min(vm.InitialCaret, box.Text?.Length ?? 0);
         };
     }
 
